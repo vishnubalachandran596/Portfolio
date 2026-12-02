@@ -90,7 +90,7 @@ This app runs as a single stateless serverless function (Vercel) that can have a
 
 This repo is worked on by a rotating cast of agents that share no conversation history. `docs/FUNCTIONALITY.md` and `docs/ARCHITECTURE.md` cover *what the product is*; project memory covers *what was decided and what bit us* — the things a fresh agent would otherwise rediscover the expensive way.
 
-Record in Mem0 (via the Mem0 MCP server) as it happens, not in a write-up at the end:
+When Vishnu asks you to use Mem0, record what you learn as it happens:
 
 - **Decisions and their rationale.** Not just "we skipped the confirmation email" but why — no provider, no API key, no SPF/DKIM/DMARC. A decision without its reasoning gets silently reversed by the next agent.
 - **Constraints and traps discovered the hard way.** The migration that caused the outage, the `ON CONFLICT` guard that turned out to be a no-op, the renderer that only emits raw HTML when the body starts with a tag. These are worth more than anything else in memory.
@@ -99,7 +99,7 @@ Record in Mem0 (via the Mem0 MCP server) as it happens, not in a write-up at the
 
 Two rules of thumb. Write the memory at the moment the thing is learned — batching it to the end of a session is how it gets dropped when the session is cut short. And prefer several specific memories over one long one, because they surface independently on search.
 
-Before concluding any non-trivial task, ask: *did I learn anything here that the next agent would want and could not get from the code?* If yes, it goes in Mem0 before you finish.
+Before concluding any non-trivial task, ask: *did I learn anything here that the next agent would want and could not get from the code?* If yes and Vishnu asked you to use Mem0, record it before you finish.
 
 ### 8. The repo is CODE ONLY — no content data, no profile-row exception
 
