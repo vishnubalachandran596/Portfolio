@@ -49,23 +49,25 @@ func Open(databaseURL string) (*sql.DB, error) {
 	const widestRequestFanOut = 10
 	conn.SetMaxOpenConns(widestRequestFanOut + 1)
 
-	// Idle connections are the difference between a fast warm invocation
-	// and a slow one, and they matter far more here than the ceiling does.
-	// Postgres is in ap-south-1 while the function runs in iad1, so
-	// establishing a connection costs a TCP handshake, a TLS handshake and
-	// the startup/auth exchange across ~200 ms of round-trip latency —
-	// several hundred milliseconds before the first query can even be
-	// sent. Keeping fewer idle connections than the widest fan-out means
-	// every single render of the widest page re-establishes the shortfall
-	// from scratch, which is exactly why /about never got faster when
-	// warm. Matching the ceiling means a warm instance re-uses what it
-	// already has.
-	conn.SetMaxIdleConns(widestRequestFanOut + 1)
+	// Every connection an instance holds is a *client* slot on Supabase's
+	// pooler, which caps the whole project at 200 (EMAXCONN, outage of
+	// 2026-12-07: pages 500 with "max client connections reached" while the
+	// real Postgres backend was nearly idle, ~6 connections). Vercel freezes
+	// idle instances without closing their sockets and never thaws the idle
+	// timers, so each warm-but-frozen instance kept up to 11 slots, and a
+	// few dozen instances (a crawler burst is enough) exhausted all 200.
+	// Burst capacity (MaxOpen above) is only held while a request runs; what
+	// an idle instance keeps is MaxIdle, so that is what must stay small.
+	// The earlier "keep idle = ceiling" rule was written when the function ran
+	// in iad1 (~200 ms to Postgres); the runtime logs now show bom1, same
+	// region as the database, so re-establishing connections costs tens of
+	// milliseconds, in parallel, and is cheap next to an outage.
+	conn.SetMaxIdleConns(3)
 
-	// Neither of these is a latency lever; they bound how long a mostly
-	// idle instance keeps holding a client slot on the pooler.
-	conn.SetConnMaxIdleTime(5 * time.Minute)
-	conn.SetConnMaxLifetime(30 * time.Minute)
+	// Short idle time so an instance that is still running returns the rest
+	// of its slots quickly; the lifetime bounds any leaked or half-dead one.
+	conn.SetConnMaxIdleTime(20 * time.Second)
+	conn.SetConnMaxLifetime(10 * time.Minute)
 
 	warnIfNotPooled(cfg.Host)
 
