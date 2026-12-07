@@ -9,35 +9,55 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/vishnubalachandran596/portfolio/core/app"
 )
 
 var (
-	once    sync.Once
-	routes  http.Handler
-	initErr error
+	mu       sync.Mutex
+	routes   http.Handler
+	initErr  error
+	initTry  time.Time
+	retryGap = 15 * time.Second
 )
+
+// ready returns the routes, bootstrapping on first use. A failed bootstrap
+// (for example the pooler had no free client slot at cold start) is retried
+// after retryGap rather than cached for the life of the instance, so one bad
+// moment cannot leave a warm instance answering 503 forever.
+func ready() (http.Handler, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	if routes != nil {
+		return routes, nil
+	}
+	if initErr != nil && time.Since(initTry) < retryGap {
+		return nil, initErr
+	}
+	initTry = time.Now()
+	a, _, err := app.Bootstrap()
+	if err != nil {
+		initErr = err
+		return nil, err
+	}
+	initErr = nil
+	// Deliberately not deferring cleanup: the DB pool is reused across
+	// warm invocations of this same serverless instance.
+	routes = a.Routes()
+	return routes, nil
+}
 
 // Handler is Vercel's entrypoint signature for a Go function.
 func Handler(w http.ResponseWriter, r *http.Request) {
-	once.Do(func() {
-		a, _, err := app.Bootstrap()
-		if err != nil {
-			initErr = err
-			return
-		}
-		// Deliberately not deferring cleanup: the DB pool is reused across
-		// warm invocations of this same serverless instance.
-		routes = a.Routes()
-	})
-	if initErr != nil {
+	h, err := ready()
+	if err != nil {
 		// The real reason (a migration or config problem) goes to the logs only;
 		// it must never reach a visitor.
-		log.Printf("bootstrap failed: %v", initErr)
+		log.Printf("bootstrap failed: %v", err)
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, "The site is temporarily unavailable. Please try again in a minute.", http.StatusServiceUnavailable)
 		return
 	}
-	routes.ServeHTTP(w, r)
+	h.ServeHTTP(w, r)
 }

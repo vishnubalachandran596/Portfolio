@@ -305,10 +305,10 @@ func (a *App) Routes() http.Handler {
 	if u, err := url.Parse(a.Cfg.SiteURL); err == nil {
 		siteHost = u.Host
 	}
-	return middleware.Logging(middleware.SecurityHeaders(
+	return middleware.Logging(middleware.SecurityHeaders(middleware.Shed(maxInFlightRequests, requestTimeout)(
 		middleware.CanonicalHost(a.Cfg.SiteURL)(
 			middleware.DomainRouter(a.Cfg.Domain)(
-				middleware.SameOrigin(siteHost)(middleware.LegacyRedirects(a.Auth.Attach(a.redirectAccessToken(a.errorPages(mux)))))))))
+				middleware.SameOrigin(siteHost)(middleware.LegacyRedirects(a.Auth.Attach(a.redirectAccessToken(a.errorPages(mux))))))))))
 }
 
 // noindex tags every response under a handler as non-indexable — used for

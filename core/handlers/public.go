@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -664,8 +665,32 @@ func (a *App) NotFound(w http.ResponseWriter, r *http.Request) {
 	a.View.Render(w, http.StatusNotFound, "not_found", base)
 }
 
+const (
+	// maxInFlightRequests and requestTimeout feed middleware.Shed: a per-instance
+	// ceiling on concurrent page requests and a deadline on every one of them.
+	maxInFlightRequests = 24
+	requestTimeout      = 25 * time.Second
+)
+
+// lastPoolAlert throttles the Telegram alert for pooler exhaustion to one per
+// instance per minute: during the 2026-12-07 outage every failing request
+// sent its own alert and buried the real signal.
+var lastPoolAlert atomic.Int64
+
 func (a *App) serverError(w http.ResponseWriter, action string, err error) {
 	log.Printf("%s: %v", action, err)
+	// The pooler (or Postgres) has no free connection slot. That is overload,
+	// not a bug in the page: tell the client to retry shortly (503), not 500.
+	if err != nil && (strings.Contains(err.Error(), "EMAXCONN") || strings.Contains(err.Error(), "too many clients")) {
+		now := time.Now().Unix()
+		if prev := lastPoolAlert.Load(); now-prev >= 60 && lastPoolAlert.CompareAndSwap(prev, now) {
+			a.alert("⚠️ Database connection limit reached (pooler). Requests are being answered with 503 and Retry-After.\n" + clipEmailErr(err))
+		}
+		w.Header().Set("Retry-After", "5")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "The site is busy. Please try again in a few seconds.", http.StatusServiceUnavailable)
+		return
+	}
 	a.alert("🚨 Server error: " + action + "\n" + clipEmailErr(err))
 	http.Error(w, "Something went wrong. Please try again.", http.StatusInternalServerError)
 }
